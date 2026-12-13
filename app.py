@@ -1,6 +1,7 @@
 """CiteWise Streamlit UI: chat with cited answers from the PDFs or Wikipedia, with source cards and history."""
 
 import os
+from pathlib import Path
 
 import streamlit as st
 from dotenv import load_dotenv
@@ -15,7 +16,14 @@ APP_NAME = "CiteWise"
 KEY_NAME = "GEMINI_API_KEY"
 MESSAGES = "messages"
 PENDING = "pending_question"
-TAGLINE = "Ask a question and get an answer that cites its sources, grounded only in your PDFs or in Wikipedia."
+CSS_PATH = Path(__file__).parent / "style.css"
+BADGE = "RAG with citations"
+SUBTITLE = "Answers from your PDFs or Wikipedia, with a link to every source."
+FEATURES = [
+    ("PDF answers", "Answers drawn only from the PDFs listed in the sidebar."),
+    ("Wikipedia mode", "Searches Wikipedia live and answers from the top articles."),
+    ("Cited sources", "Every answer shows the excerpts it came from."),
+]
 PDF_CAPTION = "PDF mode: answers come only from the PDFs listed in the sidebar."
 WIKIPEDIA_CAPTION = (
     "Wikipedia mode: answers come only from the top Wikipedia articles found for your question. "
@@ -68,6 +76,29 @@ def friendly_message(error: errors.APIError) -> str:
 def list_pdfs() -> list[str]:
     """Return the file names of the PDFs in data/, sorted."""
     return sorted(path.name for path in DATA_DIR.glob("*.pdf"))
+
+
+def load_css() -> None:
+    """Inject style.css, our own static file; this is the only stylesheet and no user, model or document text enters it."""
+    st.markdown(f"<style>{CSS_PATH.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
+
+
+def hero_html(chat_started: bool) -> str:
+    """Build the hero from the fixed strings above only, so no user, model or document text can reach this HTML."""
+    title = (
+        '<div class="cw-title" role="heading" aria-level="1">Ask your documents. '
+        '<span class="cw-grad">Check every answer.</span></div>'
+    )
+    if chat_started:
+        return f'<div class="cw-hero cw-compact">{title}</div>'
+    cards = "".join(
+        f'<div class="cw-card"><div class="cw-card-title">{name}</div><div class="cw-card-text">{text}</div></div>'
+        for name, text in FEATURES
+    )
+    return (
+        f'<div class="cw-hero"><span class="cw-badge">{BADGE}</span>{title}<p class="cw-sub">{SUBTITLE}</p></div>'
+        f'<div class="cw-cards">{cards}</div>'
+    )
 
 
 def clear_chat() -> None:
@@ -131,9 +162,10 @@ def render_history() -> None:
 
 def show_examples(wikipedia_mode: bool) -> None:
     """Offer one button per example question for the current mode."""
-    st.markdown("Try an example:")
-    for example in WIKIPEDIA_EXAMPLES if wikipedia_mode else PDF_EXAMPLES:
-        st.button(example, on_click=queue_question, args=(example,))
+    st.markdown('<div class="cw-label">Try an example</div>', unsafe_allow_html=True)
+    examples = WIKIPEDIA_EXAMPLES if wikipedia_mode else PDF_EXAMPLES
+    for column, example in zip(st.columns(len(examples)), examples):
+        column.button(example, on_click=queue_question, args=(example,), width="stretch")
 
 
 def build_reply(question: str, wikipedia_mode: bool) -> dict:
@@ -187,16 +219,19 @@ def settings_ok(wikipedia_mode: bool) -> bool:
 def main() -> None:
     """Render the page and answer the submitted question; no Gemini call happens until a question is asked."""
     st.set_page_config(page_title=APP_NAME)
+    load_css()
     st.session_state.setdefault(MESSAGES, [])
     wikipedia_mode = render_sidebar()
-    st.title(APP_NAME)
-    st.write(TAGLINE)
-    st.caption(WIKIPEDIA_CAPTION if wikipedia_mode else PDF_CAPTION)
-    if not settings_ok(wikipedia_mode):
+    hero = st.empty()
+    ready = settings_ok(wikipedia_mode)
+    question = next_question(wikipedia_mode) if ready else None
+    with hero.container():
+        st.markdown(hero_html(bool(st.session_state[MESSAGES] or question)), unsafe_allow_html=True)
+    if not ready:
         st.stop()
 
+    st.caption(WIKIPEDIA_CAPTION if wikipedia_mode else PDF_CAPTION)
     render_history()
-    question = next_question(wikipedia_mode)
     if question:
         answer_question(question, wikipedia_mode)
     if not st.session_state[MESSAGES]:

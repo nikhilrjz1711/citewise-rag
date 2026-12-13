@@ -23,6 +23,8 @@ A simple RAG app that answers questions, with citations, from the PDFs in `data/
 - `data/`: source PDFs
 - `chroma_db/`: persisted vector index (generated)
 - `requirements.txt`: dependencies
+- `style.css`: the app's visual style, injected by `app.py`; `.streamlit/config.toml` holds the theme colours
+- Never put user, model or document text into HTML rendered with `unsafe_allow_html`; only fixed strings and `style.css` go there.
 
 Add new modules as flat files in the project root until the app needs more structure.
 
