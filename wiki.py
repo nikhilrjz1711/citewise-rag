@@ -47,7 +47,7 @@ class WikipediaError(Exception):
 
 def user_agent() -> str:
     """Build a User-Agent naming this app and its operator's contact, as Wikimedia's robot policy requires."""
-    return f"DocQA/0.1 (educational RAG app; {os.environ[CONTACT_NAME]}) httpx/{httpx.__version__}"
+    return f"CiteWise/0.1 (educational RAG app; {os.environ[CONTACT_NAME]}) httpx/{httpx.__version__}"
 
 
 def api_get(params: dict[str, str | int]) -> dict:

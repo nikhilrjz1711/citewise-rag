@@ -1,6 +1,6 @@
-# docqa
+# CiteWise
 
-A simple RAG app that answers questions from the PDFs in `data/`.
+A simple RAG app that answers questions, with citations, from the PDFs in `data/` or from live Wikipedia articles. (The repository folder and the internal Chroma collection are still named `docqa`; renaming the collection would force an index rebuild.)
 
 ## Stack
 
