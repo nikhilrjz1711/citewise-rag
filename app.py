@@ -1,4 +1,4 @@
-"""CiteWise Streamlit UI: chat with cited answers from the PDFs or Wikipedia, with source cards and history."""
+"""CiteWise Streamlit UI: a chat assistant with streamed replies, plus cited answers from the PDFs or Wikipedia."""
 
 import os
 from pathlib import Path
@@ -7,6 +7,7 @@ import streamlit as st
 from dotenv import load_dotenv
 from google.genai import errors
 
+from chat import stream_words
 from ingest import DATA_DIR
 from rag import answer
 from store import MAX_WAIT_SECONDS, RATE_LIMIT_CODE, build_index, get_client, get_collection, suggested_delay
@@ -17,35 +18,58 @@ KEY_NAME = "GEMINI_API_KEY"
 MESSAGES = "messages"
 PENDING = "pending_question"
 CSS_PATH = Path(__file__).parent / "style.css"
-BADGE = "RAG with citations"
-SUBTITLE = "Answers from your PDFs or Wikipedia, with a link to every source."
+CHAT = "Chat"
+PDFS = "My PDFs"
+WIKIPEDIA = "Wikipedia"
+MODES = [CHAT, PDFS, WIKIPEDIA]
+MODE_KEY = "mode"
+BADGE = "Chat and cited answers"
+SUBTITLE = "Chat freely, or ask your PDFs and Wikipedia for answers with a link to every source."
 FEATURES = [
-    ("PDF answers", "Answers drawn only from the PDFs listed in the sidebar."),
-    ("Wikipedia mode", "Searches Wikipedia live and answers from the best-matching passages."),
-    ("Cited sources", "Every answer shows the excerpts it came from."),
+    ("Chat", "Talk with Gemini and ask follow-ups. No sources, so answers may be wrong or out of date."),
+    ("My PDFs", "Answers drawn only from the PDFs listed in the sidebar, with page citations."),
+    ("Wikipedia", "Searches Wikipedia live and answers only from the best-matching passages."),
 ]
-PDF_CAPTION = "PDF mode: answers come only from the PDFs listed in the sidebar."
-WIKIPEDIA_CAPTION = (
-    "Wikipedia mode: answers come only from the top Wikipedia articles found for your question. "
-    f"Only the first part of each article (about {MAX_ARTICLE_CHARS:,} characters) is searched, "
-    "so details later in a long article may be missed. Passages are picked by keyword match, "
-    "so use words the article is likely to contain."
-)
+NO_SOURCES_LABEL = "No sources, may be wrong or out of date"
+CAPTIONS = {
+    CHAT: f"Chat mode: the model answers from its own knowledge and remembers the last 10 messages. {NO_SOURCES_LABEL}.",
+    PDFS: "My PDFs mode: answers come only from the PDFs listed in the sidebar, and each question is answered on its own.",
+    WIKIPEDIA: (
+        "Wikipedia mode: answers come only from the top Wikipedia articles found for your question, "
+        "and each question is answered on its own. "
+        f"Only the first part of each article (about {MAX_ARTICLE_CHARS:,} characters) is searched, "
+        "so details later in a long article may be missed. Passages are picked by keyword match, "
+        "so use words the article is likely to contain."
+    ),
+}
+PLACEHOLDERS = {
+    CHAT: "Message CiteWise",
+    PDFS: "Ask a question about the documents",
+    WIKIPEDIA: "Ask a question about Wikipedia",
+}
+SPINNERS = {PDFS: "Searching the documents...", WIKIPEDIA: "Searching Wikipedia..."}
 WIKIPEDIA_CREDIT = (
     "Source: [Wikipedia](https://www.wikipedia.org/), text available under "
     "[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). "
     "Follow each link to the article and its authors."
 )
-PDF_EXAMPLES = [
-    "What is RB-IOS, 2026?",
-    "How can I track the status of a complaint?",
-    "Can I withdraw my complaint at any stage?",
-]
-WIKIPEDIA_EXAMPLES = [
-    "What is artificial intelligence?",
-    "Tell me about the Great Barrier Reef",
-    "Who was Ada Lovelace?",
-]
+EXAMPLES = {
+    CHAT: [
+        "Explain how a vector database works",
+        "Give me three tips for a job interview",
+        "What is the difference between a list and a tuple in Python?",
+    ],
+    PDFS: [
+        "What is RB-IOS, 2026?",
+        "How can I track the status of a complaint?",
+        "Can I withdraw my complaint at any stage?",
+    ],
+    WIKIPEDIA: [
+        "What is artificial intelligence?",
+        "Tell me about the Great Barrier Reef",
+        "Who was Ada Lovelace?",
+    ],
+}
 
 
 def load_setting(name: str) -> bool:
@@ -89,8 +113,8 @@ def load_css() -> None:
 def hero_html(chat_started: bool) -> str:
     """Build the hero from the fixed strings above only, so no user, model or document text can reach this HTML."""
     title = (
-        '<div class="cw-title" role="heading" aria-level="1">Ask your documents. '
-        '<span class="cw-grad">Check every answer.</span></div>'
+        '<div class="cw-title" role="heading" aria-level="1">Chat freely. '
+        '<span class="cw-grad">Cite when it counts.</span></div>'
     )
     if chat_started:
         return f'<div class="cw-hero cw-compact">{title}</div>'
@@ -104,8 +128,8 @@ def hero_html(chat_started: bool) -> str:
     )
 
 
-def clear_chat() -> None:
-    """Forget the whole conversation."""
+def new_chat() -> None:
+    """Start a new chat by forgetting the whole conversation."""
     st.session_state[MESSAGES] = []
 
 
@@ -114,16 +138,21 @@ def queue_question(question: str) -> None:
     st.session_state[PENDING] = question
 
 
-def render_sidebar() -> bool:
-    """Draw the sidebar (mode switch, loaded PDFs, clear button) and return whether Wikipedia mode is on."""
+def render_sidebar() -> None:
+    """Draw the sidebar: the app name and the PDFs that My PDFs mode answers from."""
     with st.sidebar:
         st.header(APP_NAME)
-        wikipedia_mode = st.toggle("Wikipedia mode", help="Answer from live Wikipedia articles instead of the PDFs.")
         st.subheader("Loaded PDFs")
         pdfs = list_pdfs()
         st.markdown("\n".join(f"- {name}" for name in pdfs) if pdfs else "No PDFs found in `data/`.")
-        st.button("Clear chat", on_click=clear_chat, disabled=not st.session_state[MESSAGES])
-    return wikipedia_mode
+
+
+def render_controls() -> str:
+    """Draw the mode selector and the New chat button side by side, and return the chosen mode."""
+    selector, reset = st.columns([4, 1], vertical_alignment="center")
+    mode = selector.radio("Mode", MODES, key=MODE_KEY, horizontal=True, label_visibility="collapsed")
+    reset.button("New chat", on_click=new_chat, disabled=not st.session_state[MESSAGES], width="stretch")
+    return mode
 
 
 def show_source_card(heading: str, text: str) -> None:
@@ -144,13 +173,20 @@ def show_sources(sources: list[dict], wikipedia: bool) -> None:
             show_source_card(heading, source["text"])
 
 
-def render_reply(reply: dict) -> None:
-    """Draw an assistant reply: its text, then the Wikipedia credit (if any) and its source cards."""
-    st.write(reply["content"])
-    if reply["sources"]:
-        if reply["wikipedia"]:
+def render_notes(reply: dict) -> None:
+    """Draw what goes under an assistant reply: the no-sources label in Chat, else the Wikipedia credit and source cards."""
+    if reply["mode"] == CHAT:
+        st.caption(NO_SOURCES_LABEL)
+    elif reply["sources"]:
+        if reply["mode"] == WIKIPEDIA:
             st.caption(WIKIPEDIA_CREDIT)
-        show_sources(reply["sources"], reply["wikipedia"])
+        show_sources(reply["sources"], reply["mode"] == WIKIPEDIA)
+
+
+def render_reply(reply: dict) -> None:
+    """Draw an assistant reply: its text, then its notes."""
+    st.write(reply["content"])
+    render_notes(reply)
 
 
 def render_history() -> None:
@@ -163,54 +199,65 @@ def render_history() -> None:
                 render_reply(message)
 
 
-def show_examples(wikipedia_mode: bool) -> None:
+def show_examples(mode: str) -> None:
     """Offer one button per example question for the current mode."""
     st.markdown('<div class="cw-label">Try an example</div>', unsafe_allow_html=True)
-    examples = WIKIPEDIA_EXAMPLES if wikipedia_mode else PDF_EXAMPLES
+    examples = EXAMPLES[mode]
     for column, example in zip(st.columns(len(examples)), examples):
         column.button(example, on_click=queue_question, args=(example,), width="stretch")
 
 
-def build_reply(question: str, wikipedia_mode: bool) -> dict:
+def stream_chat_reply(question: str) -> dict:
+    """Stream the Chat answer word by word into the open message and return it as an assistant message."""
+    text = st.write_stream(stream_words(st.session_state[MESSAGES], question))
+    reply = {"role": "assistant", "content": text, "sources": [], "mode": CHAT}
+    render_notes(reply)
+    return reply
+
+
+def build_reply(question: str, mode: str) -> dict:
     """Answer `question` from Wikipedia or the PDFs (building the index first if needed) as an assistant message."""
-    if wikipedia_mode:
+    if mode == WIKIPEDIA:
         text, sources = answer_from_wikipedia(question)
     else:
         ensure_index()
         text, sources = answer(question)
-    return {"role": "assistant", "content": text, "sources": sources, "wikipedia": wikipedia_mode}
+    return {"role": "assistant", "content": text, "sources": sources, "mode": mode}
 
 
-def answer_question(question: str, wikipedia_mode: bool) -> None:
-    """Show the question and its answer with a spinner, then add both to the conversation; on failure show the error instead."""
+def answer_question(question: str, mode: str) -> None:
+    """Show the question and its answer (streamed in Chat, after a spinner otherwise), then add both to the conversation."""
     with st.chat_message("user"):
         st.write(question)
     with st.chat_message("assistant"):
         try:
-            with st.spinner("Searching Wikipedia..." if wikipedia_mode else "Searching the documents..."):
-                reply = build_reply(question, wikipedia_mode)
+            if mode == CHAT:
+                reply = stream_chat_reply(question)
+            else:
+                with st.spinner(SPINNERS[mode]):
+                    reply = build_reply(question, mode)
+                render_reply(reply)
         except errors.APIError as error:
             st.error(friendly_message(error))
             return
-        except WikipediaError as error:
+        except (WikipediaError, ValueError) as error:
             st.error(str(error))
             return
-        render_reply(reply)
     st.session_state[MESSAGES] += [{"role": "user", "content": question}, reply]
 
 
-def next_question(wikipedia_mode: bool) -> str | None:
+def next_question(mode: str) -> str | None:
     """Return the clicked example question or the typed one, whichever was submitted this run."""
-    typed = st.chat_input("Ask a question about Wikipedia" if wikipedia_mode else "Ask a question about the documents")
+    typed = st.chat_input(PLACEHOLDERS[mode])
     return st.session_state.pop(PENDING, None) or typed
 
 
-def settings_ok(wikipedia_mode: bool) -> bool:
+def settings_ok(mode: str) -> bool:
     """Check the required settings, showing an error for the first one that is missing."""
     if not load_setting(KEY_NAME):
         st.error(f"{KEY_NAME} is not set. Add it to .env locally, or to the app's secrets on Streamlit Cloud.")
         return False
-    if wikipedia_mode and not load_setting(CONTACT_NAME):
+    if mode == WIKIPEDIA and not load_setting(CONTACT_NAME):
         st.error(
             f"{CONTACT_NAME} is not set. Wikipedia requires a contact (an email or URL) in the User-Agent. "
             "Add it to .env locally, or to the app's secrets on Streamlit Cloud."
@@ -220,25 +267,26 @@ def settings_ok(wikipedia_mode: bool) -> bool:
 
 
 def main() -> None:
-    """Render the page and answer the submitted question; no Gemini call happens until a question is asked."""
+    """Render the page and answer the submitted message; no Gemini call happens until one is sent."""
     st.set_page_config(page_title=APP_NAME)
     load_css()
     st.session_state.setdefault(MESSAGES, [])
-    wikipedia_mode = render_sidebar()
+    render_sidebar()
     hero = st.empty()
-    ready = settings_ok(wikipedia_mode)
-    question = next_question(wikipedia_mode) if ready else None
+    mode = render_controls()
+    ready = settings_ok(mode)
+    question = next_question(mode) if ready else None
     with hero.container():
         st.markdown(hero_html(bool(st.session_state[MESSAGES] or question)), unsafe_allow_html=True)
     if not ready:
         st.stop()
 
-    st.caption(WIKIPEDIA_CAPTION if wikipedia_mode else PDF_CAPTION)
+    st.caption(CAPTIONS[mode])
     render_history()
     if question:
-        answer_question(question, wikipedia_mode)
+        answer_question(question, mode)
     if not st.session_state[MESSAGES]:
-        show_examples(wikipedia_mode)
+        show_examples(mode)
 
 
 if __name__ == "__main__":

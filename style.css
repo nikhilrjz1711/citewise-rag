@@ -22,8 +22,12 @@
 [data-testid="stBottom"] > div {
   background: transparent;
 }
+/* One centred column for the conversation and the input pinned under it. */
+[data-testid="stMainBlockContainer"],
+[data-testid="stBottomBlockContainer"] {
+  max-width: 50rem;
+}
 [data-testid="stMainBlockContainer"] {
-  max-width: 56rem;
   padding-top: 3rem;
 }
 

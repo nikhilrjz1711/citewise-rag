@@ -1,13 +1,13 @@
 # CiteWise
 
-A simple RAG app that answers questions, with citations, from the PDFs in `data/` or from live Wikipedia articles. (The repository folder and the internal Chroma collection are still named `docqa`; renaming the collection would force an index rebuild.)
+A chat assistant (Chat mode, no sources) that also answers questions, with citations, from the PDFs in `data/` (My PDFs mode) or from live Wikipedia articles (Wikipedia mode). (The repository folder and the internal Chroma collection are still named `docqa`; renaming the collection would force an index rebuild.)
 
 ## Stack
 
 - Python 3.13, virtualenv in `.venv/`
 - `pypdf` for PDF text extraction
 - `chromadb` for the vector store (persisted in `chroma_db/`, git-ignored)
-- `google-genai` for embeddings and answer generation (generation model `gemini-3.5-flash-lite`, set once as `GENERATION_MODEL` in `rag.py` and used by PDF mode, Wikipedia mode and query rewriting)
+- `google-genai` for embeddings and answer generation (generation model `gemini-3.5-flash-lite`, set once as `GENERATION_MODEL` in `rag.py` and used by Chat, My PDFs mode, Wikipedia mode and query rewriting)
 - `streamlit` for the UI
 - **No LangChain** (or LlamaIndex or similar frameworks). Call the libraries above directly.
 
