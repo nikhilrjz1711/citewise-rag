@@ -27,8 +27,8 @@ flowchart TD
     M -->|Wikipedia| W1[Gemini rewrites the question as a search query]
     W1 --> W2[Wikipedia search and article fetch]
     W2 --> W3[Cut each article to its first part, then chunk]
-    W3 --> W4[Embed and rank chunks by similarity]
-    W4 --> R2[Closest chunks]
+    W3 --> W4[Rank chunks locally with BM25 keyword matching]
+    W4 --> R2[Best-matching chunks]
 
     R1 --> G[Gemini answers using only those chunks]
     R2 --> G
@@ -39,9 +39,10 @@ flowchart TD
 ```
 
 - **Chunking:** text is split into overlapping chunks that start and end on whitespace (see `ingest.py`).
-- **Embeddings:** `gemini-embedding-2`. PDF chunks are stored in a persistent ChromaDB collection (`chroma_db/`). Wikipedia chunks are ranked in memory and not stored.
+- **Embeddings (PDF mode):** `gemini-embedding-2`. PDF chunks are stored in a persistent ChromaDB collection (`chroma_db/`).
+- **Keyword ranking (Wikipedia mode):** Wikipedia chunks are not embedded. They are ranked in memory with BM25 (see `bm25.py`), scoring each chunk's article title and text against the rewritten search query plus your original question. This uses no embedding quota.
 - **Generation:** `gemini-3.5-flash-lite`, set once as `GENERATION_MODEL` in `rag.py` and used for answers and for the Wikipedia query rewrite.
-- **Retrieval size:** the 4 closest chunks go to the model; Wikipedia mode looks at the top 3 search results.
+- **Retrieval size:** the 4 best chunks go to the model; Wikipedia mode looks at the top 3 search results.
 
 ## Setup
 
@@ -77,11 +78,12 @@ On Streamlit Cloud, put the same two names in the app's secrets instead of `.env
 ## Limitations
 
 - **Wikipedia mode reads only the first part of each article** (about 12,000 characters) and only the top 3 search results, so details deep in a long article, or in a result that wasn't picked, can be missed.
+- **Wikipedia ranking is keyword-based.** BM25 matches words, not meaning, so a question phrased very differently from the article (synonyms, paraphrases) can pull the wrong passages even when the right article was found.
 - **No live data.** Wikipedia is an encyclopedia, so questions like "what was yesterday's cricket score" get "I could not find that".
 - **Each question is answered on its own.** The chat history is shown for reading but is not sent to the model, so follow-ups like "and what about its history?" lack context. History lives in the browser session and is lost on refresh.
 - **PDFs need selectable text.** Scanned pages are not OCR'd; pages with no extractable text are skipped.
 - **The PDF index does not update automatically** when files in `data/` change (see Setup).
-- **Gemini quotas apply.** On a free-tier key, rate or daily limits can interrupt answers; the app shows a short message and you can retry later.
+- **Gemini quotas apply.** On a free-tier key, rate or daily limits can interrupt answers. Short rate limits are waited out automatically; a used-up daily quota shows a short message and resets the next day. Wikipedia mode no longer uses embeddings, so it is far less likely to hit the daily embedding limit. PDF mode still embeds each question, and the PDFs once.
 - **Answers can still be wrong.** The model can misread or over-summarize the excerpts, so check the source cards for anything important.
 
 ## License and attribution

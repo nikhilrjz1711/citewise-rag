@@ -3,6 +3,8 @@
 import argparse
 import os
 import time
+from collections.abc import Callable
+from typing import TypeVar
 
 import chromadb
 from chromadb.api.models.Collection import Collection
@@ -16,8 +18,10 @@ EMBED_MODEL = "gemini-embedding-2"
 CHROMA_DIR = "chroma_db"
 COLLECTION_NAME = "docqa"
 BATCH_SIZE = 100
+T = TypeVar("T")
 MAX_RETRIES = 5
-RETRY_BASE_SECONDS = 2
+RETRY_BASE_SECONDS = 5
+MAX_WAIT_SECONDS = 60
 RATE_LIMIT_CODE = 429
 
 
@@ -37,18 +41,43 @@ def format_query(question: str) -> str:
     return f"task: question answering | query: {question}"
 
 
-def embed_with_retry(client: genai.Client, contents: list[types.Content]) -> types.EmbedContentResponse:
-    """Call the embedding API, backing off exponentially while it answers 429 (rate limited)."""
+def suggested_delay(error: errors.APIError) -> float | None:
+    """Return the retry delay in seconds that Gemini put in a 429 response, or None if it gave none."""
+    body = error.details if isinstance(error.details, dict) else {}
+    for detail in body.get("error", {}).get("details", []):
+        if str(detail.get("@type", "")).endswith("RetryInfo"):
+            try:
+                return float(str(detail["retryDelay"]).rstrip("s"))
+            except (KeyError, ValueError):
+                return None
+    return None
+
+
+def retry_wait(error: errors.APIError, attempt: int) -> float | None:
+    """Return how long to wait before retrying a 429, or None when waiting cannot help (e.g. a daily quota)."""
+    wait = suggested_delay(error)
+    if wait is None:
+        wait = RETRY_BASE_SECONDS * 2**attempt
+    return wait + 1 if wait <= MAX_WAIT_SECONDS else None
+
+
+def call_with_retry(call: Callable[[], T]) -> T:
+    """Run `call`, waiting out 429 (rate limited) responses as Gemini's retry hint says, then retrying."""
     for attempt in range(MAX_RETRIES):
         try:
-            return client.models.embed_content(model=EMBED_MODEL, contents=contents)
+            return call()
         except errors.ClientError as error:
-            if error.code != RATE_LIMIT_CODE:
+            wait = retry_wait(error, attempt)
+            if error.code != RATE_LIMIT_CODE or wait is None or attempt == MAX_RETRIES - 1:
                 raise
-            wait = RETRY_BASE_SECONDS * 2**attempt
-            print(f"Rate limited, retrying in {wait}s ({attempt + 1}/{MAX_RETRIES})")
+            print(f"Rate limited, retrying in {wait:.0f}s ({attempt + 1}/{MAX_RETRIES})")
             time.sleep(wait)
-    return client.models.embed_content(model=EMBED_MODEL, contents=contents)
+    raise AssertionError("unreachable: the last attempt returns or raises")
+
+
+def embed_with_retry(client: genai.Client, contents: list[types.Content]) -> types.EmbedContentResponse:
+    """Call the embedding API, waiting out rate limits."""
+    return call_with_retry(lambda: client.models.embed_content(model=EMBED_MODEL, contents=contents))
 
 
 def embed_batch(client: genai.Client, texts: list[str]) -> list[list[float]]:

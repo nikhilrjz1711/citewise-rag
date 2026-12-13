@@ -1,6 +1,5 @@
-"""Answer questions from live Wikipedia articles: search, fetch, chunk, rank by embedding similarity, then ask Gemini."""
+"""Answer questions from live Wikipedia articles: search, fetch, chunk, rank by BM25 keyword match, then ask Gemini."""
 
-import math
 import os
 from html import escape
 from urllib.parse import quote
@@ -8,9 +7,9 @@ from urllib.parse import quote
 import httpx
 from google.genai import errors
 
+from bm25 import score
 from ingest import split_text
 from rag import generate_text
-from store import embed_texts, format_document, format_query, get_client
 
 API_URL = "https://en.wikipedia.org/w/api.php"
 ARTICLE_URL = "https://en.wikipedia.org/wiki/"
@@ -106,27 +105,20 @@ def chunk_article(title: str, text: str) -> list[dict]:
     return [{"title": title, "url": url, "text": chunk} for chunk in split_text(text)]
 
 
-def collect_chunks(question: str) -> list[dict]:
-    """Search Wikipedia for a rewritten form of `question`, fetch each hit one request at a time, and chunk the articles."""
+def collect_chunks(query: str) -> list[dict]:
+    """Search Wikipedia for `query`, fetch each hit one request at a time, and chunk the articles."""
     return [
         chunk
-        for hit in search_articles(rewrite_query(question))
+        for hit in search_articles(query)
         for chunk in chunk_article(hit["title"], fetch_text(hit["pageid"]))
     ]
 
 
-def cosine_similarity(a: list[float], b: list[float]) -> float:
-    """Return the cosine similarity of two vectors."""
-    dot = sum(x * y for x, y in zip(a, b))
-    return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))
-
-
-def top_chunks(question: str, chunks: list[dict], k: int = TOP_CHUNKS) -> list[dict]:
-    """Embed the question and chunks in memory and return the `k` most similar chunks, best first."""
-    texts = [format_query(question)] + [format_document(c["title"], c["text"]) for c in chunks]
-    query_vector, *chunk_vectors = embed_texts(get_client(), texts)
-    scored = [{**c, "similarity": cosine_similarity(query_vector, v)} for c, v in zip(chunks, chunk_vectors)]
-    return sorted(scored, key=lambda c: c["similarity"], reverse=True)[:k]
+def top_chunks(search_text: str, chunks: list[dict], k: int = TOP_CHUNKS) -> list[dict]:
+    """Rank chunks (article title plus text) by BM25 match with `search_text` and return the best `k`, best first."""
+    scores = score(search_text, [f"{c['title']} {c['text']}" for c in chunks])
+    scored = [{**c, "score": s} for c, s in zip(chunks, scores)]
+    return sorted(scored, key=lambda c: c["score"], reverse=True)[:k]
 
 
 def format_context(chunks: list[dict]) -> str:
@@ -143,9 +135,10 @@ def build_prompt(question: str, chunks: list[dict]) -> str:
 
 
 def answer_from_wikipedia(question: str) -> tuple[str, list[dict]]:
-    """Answer `question` from the 4 best chunks of the top 3 Wikipedia articles; return the answer and those chunks."""
-    chunks = collect_chunks(question)
+    """Answer `question` from the 4 best-matching chunks of the top 3 Wikipedia articles; return the answer and those chunks."""
+    query = rewrite_query(question)
+    chunks = collect_chunks(query)
     if not chunks:
         return NOT_FOUND, []
-    best = top_chunks(question, chunks)
+    best = top_chunks(f"{query} {question}", chunks)
     return generate_text(build_prompt(question, best), SYSTEM_INSTRUCTION), best

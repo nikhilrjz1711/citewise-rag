@@ -1,12 +1,11 @@
 """Answer questions from the indexed PDFs: retrieve chunks, then ask Gemini to answer from them only."""
 
 import argparse
-import time
 
 from google import genai
-from google.genai import errors, types
+from google.genai import types
 
-from store import MAX_RETRIES, RATE_LIMIT_CODE, RETRY_BASE_SECONDS, get_client, search
+from store import call_with_retry, get_client, search
 
 GENERATION_MODEL = "gemini-3.5-flash-lite"
 TOP_K = 4
@@ -37,18 +36,11 @@ def build_prompt(question: str, chunks: list[dict]) -> str:
 
 
 def generate_with_retry(client: genai.Client, prompt: str, system_instruction: str) -> types.GenerateContentResponse:
-    """Call the model, backing off exponentially while it answers 429 (rate limited)."""
+    """Call the model, waiting out rate limits."""
     config = types.GenerateContentConfig(system_instruction=system_instruction, temperature=0)
-    for attempt in range(MAX_RETRIES):
-        try:
-            return client.models.generate_content(model=GENERATION_MODEL, contents=prompt, config=config)
-        except errors.ClientError as error:
-            if error.code != RATE_LIMIT_CODE or attempt == MAX_RETRIES - 1:
-                raise
-            wait = RETRY_BASE_SECONDS * 2**attempt
-            print(f"Rate limited, retrying in {wait}s ({attempt + 1}/{MAX_RETRIES})")
-            time.sleep(wait)
-    raise AssertionError("unreachable: the last attempt returns or raises")
+    return call_with_retry(
+        lambda: client.models.generate_content(model=GENERATION_MODEL, contents=prompt, config=config)
+    )
 
 
 def generate_text(prompt: str, system_instruction: str) -> str:

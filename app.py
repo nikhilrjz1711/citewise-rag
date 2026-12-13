@@ -9,7 +9,7 @@ from google.genai import errors
 
 from ingest import DATA_DIR
 from rag import answer
-from store import RATE_LIMIT_CODE, build_index, get_client, get_collection
+from store import MAX_WAIT_SECONDS, RATE_LIMIT_CODE, build_index, get_client, get_collection, suggested_delay
 from wiki import CONTACT_NAME, MAX_ARTICLE_CHARS, WikipediaError, answer_from_wikipedia
 
 APP_NAME = "CiteWise"
@@ -21,14 +21,15 @@ BADGE = "RAG with citations"
 SUBTITLE = "Answers from your PDFs or Wikipedia, with a link to every source."
 FEATURES = [
     ("PDF answers", "Answers drawn only from the PDFs listed in the sidebar."),
-    ("Wikipedia mode", "Searches Wikipedia live and answers from the top articles."),
+    ("Wikipedia mode", "Searches Wikipedia live and answers from the best-matching passages."),
     ("Cited sources", "Every answer shows the excerpts it came from."),
 ]
 PDF_CAPTION = "PDF mode: answers come only from the PDFs listed in the sidebar."
 WIKIPEDIA_CAPTION = (
     "Wikipedia mode: answers come only from the top Wikipedia articles found for your question. "
     f"Only the first part of each article (about {MAX_ARTICLE_CHARS:,} characters) is searched, "
-    "so details later in a long article may be missed."
+    "so details later in a long article may be missed. Passages are picked by keyword match, "
+    "so use words the article is likely to contain."
 )
 WIKIPEDIA_CREDIT = (
     "Source: [Wikipedia](https://www.wikipedia.org/), text available under "
@@ -69,6 +70,8 @@ def ensure_index() -> None:
 def friendly_message(error: errors.APIError) -> str:
     """Turn a Gemini API error into a short message for the user, without exposing error details."""
     if error.code == RATE_LIMIT_CODE:
+        if (suggested_delay(error) or 0) > MAX_WAIT_SECONDS:
+            return "The Gemini API's free daily quota is used up. It resets daily, so please try again later."
         return "The Gemini API is rate limiting requests right now. Please wait a minute and try again."
     return "The Gemini API returned an error. Please try again in a moment."
 
