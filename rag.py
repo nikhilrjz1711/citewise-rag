@@ -8,7 +8,7 @@ from google.genai import errors, types
 
 from store import MAX_RETRIES, RATE_LIMIT_CODE, RETRY_BASE_SECONDS, get_client, search
 
-GENERATION_MODEL = "gemini-3.8-flash"
+GENERATION_MODEL = "gemini-3.5-flash-lite"
 TOP_K = 4
 NOT_FOUND = "I could not find that in the documents"
 

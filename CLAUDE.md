@@ -7,7 +7,7 @@ A simple RAG app that answers questions from the PDFs in `data/`.
 - Python 3.13, virtualenv in `.venv/`
 - `pypdf` for PDF text extraction
 - `chromadb` for the vector store (persisted in `chroma_db/`, git-ignored)
-- `google-genai` for embeddings and answer generation
+- `google-genai` for embeddings and answer generation (generation model `gemini-3.5-flash-lite`, set once as `GENERATION_MODEL` in `rag.py` and used by PDF mode, Wikipedia mode and query rewriting)
 - `streamlit` for the UI
 - **No LangChain** (or LlamaIndex or similar frameworks). Call the libraries above directly.
 
