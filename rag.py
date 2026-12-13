@@ -36,9 +36,9 @@ def build_prompt(question: str, chunks: list[dict]) -> str:
     return f"<context>\n{format_context(chunks)}\n</context>\n\nQuestion: {question}"
 
 
-def generate_with_retry(client: genai.Client, prompt: str) -> types.GenerateContentResponse:
+def generate_with_retry(client: genai.Client, prompt: str, system_instruction: str) -> types.GenerateContentResponse:
     """Call the model, backing off exponentially while it answers 429 (rate limited)."""
-    config = types.GenerateContentConfig(system_instruction=SYSTEM_INSTRUCTION, temperature=0)
+    config = types.GenerateContentConfig(system_instruction=system_instruction, temperature=0)
     for attempt in range(MAX_RETRIES):
         try:
             return client.models.generate_content(model=GENERATION_MODEL, contents=prompt, config=config)
@@ -51,13 +51,18 @@ def generate_with_retry(client: genai.Client, prompt: str) -> types.GenerateCont
     raise AssertionError("unreachable: the last attempt returns or raises")
 
 
+def generate_text(prompt: str, system_instruction: str) -> str:
+    """Return the model's stripped answer text, raising ValueError if it returned none."""
+    response = generate_with_retry(get_client(), prompt, system_instruction)
+    if not response.text:
+        raise ValueError("The model returned no text (it may have been blocked)")
+    return response.text.strip()
+
+
 def answer(question: str) -> tuple[str, list[dict]]:
     """Retrieve the top chunks for `question` and return the model's grounded answer with those chunks."""
     chunks = search(question, TOP_K)
-    response = generate_with_retry(get_client(), build_prompt(question, chunks))
-    if not response.text:
-        raise ValueError("The model returned no text (it may have been blocked)")
-    return response.text.strip(), chunks
+    return generate_text(build_prompt(question, chunks), SYSTEM_INSTRUCTION), chunks
 
 
 def main() -> None:

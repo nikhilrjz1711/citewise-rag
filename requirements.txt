@@ -3,3 +3,4 @@ chromadb==1.5.9
 google-genai==3.9.0
 streamlit==1.68.0
 python-dotenv==1.2.4
+httpx==0.29.0
